@@ -2,6 +2,7 @@ import { Router } from "express";
 import CallController from "../controllers/call.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/error.middleware";
+import { callInitiateUserLimiter } from "../middleware/rate-limit.middleware";
 
 const router = Router();
 
@@ -44,7 +45,7 @@ router.use(authenticate);
  *       401:
  *         description: Unauthorized
  */
-router.post("/initiate", asyncHandler(CallController.initiateCall));
+router.post("/initiate", callInitiateUserLimiter, asyncHandler(CallController.initiateCall));
 
 /**
  * @swagger

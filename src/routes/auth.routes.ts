@@ -5,6 +5,7 @@ import { asyncHandler } from "../middleware/error.middleware";
 import {
   otpSendIpLimiter,
   otpVerifyIpLimiter,
+  refreshTokenIpLimiter,
 } from "../middleware/rate-limit.middleware";
 import { validateBody } from "../middleware/validation.middleware";
 import {
@@ -151,6 +152,7 @@ router.post(
  */
 router.post(
   "/refresh-token",
+  refreshTokenIpLimiter,
   validateBody(refreshTokenSchema.partial()),
   asyncHandler(AuthController.refresh),
 );

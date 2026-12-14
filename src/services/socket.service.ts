@@ -1,6 +1,43 @@
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
 import { verifyAccessToken } from "../utils/jwt";
+import { createCorsOriginValidator } from "../config/cors";
+import { getDefaultRateLimitStore } from "./rate-limit.store";
+
+const SOCKET_RATE_LIMITS = {
+  send_message: { windowSeconds: 60, maxRequests: 30 },
+  call_user: { windowSeconds: 60, maxRequests: 10 },
+  call_response: { windowSeconds: 60, maxRequests: 20 },
+} as const;
+
+async function checkSocketRateLimit(
+  socket: Socket,
+  userId: string,
+  event: keyof typeof SOCKET_RATE_LIMITS,
+): Promise<boolean> {
+  const cfg = SOCKET_RATE_LIMITS[event];
+  try {
+    const result = await getDefaultRateLimitStore().consume(
+      `ws:${event}:u:${userId}`,
+      cfg.windowSeconds,
+      cfg.maxRequests,
+    );
+    if (!result.allowed) {
+      socket.emit("rate_limit_exceeded", {
+        event,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+      return false;
+    }
+    return true;
+  } catch {
+    socket.emit("rate_limit_exceeded", {
+      event,
+      retryAfterSeconds: 5,
+    });
+    return false;
+  }
+}
 
 export interface AuthenticatedSocket extends Socket {
   userId?: string;
@@ -14,44 +51,45 @@ export class SocketService {
   public static init(server: HttpServer): Server {
     this.io = new Server(server, {
       cors: {
-        origin: "*",
+        origin: createCorsOriginValidator(),
         methods: ["GET", "POST"],
+        credentials: false,
       },
       transports: ["websocket", "polling"],
       pingTimeout: 30000,
       pingInterval: 10000,
     });
 
-    // Authentication middleware
+    // Authentication middleware: require a valid JWT on every connection
     this.io.use((socket: AuthenticatedSocket, next) => {
       try {
-        const token =
+        const authHeader = socket.handshake.headers?.authorization;
+        const headerToken =
+          typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+            ? authHeader.slice(7).trim()
+            : undefined;
+
+        const rawToken =
           socket.handshake.auth?.token ||
-          socket.handshake.headers?.authorization?.replace("Bearer ", "") ||
-          (socket.handshake.query?.token as string);
+          headerToken ||
+          (typeof socket.handshake.query?.token === "string"
+            ? socket.handshake.query.token
+            : undefined);
 
-        const queryUserId = socket.handshake.query?.userId as string;
-
-        if (token) {
-          try {
-            const decoded = verifyAccessToken(token);
-            if (decoded && (decoded.userId || decoded.id)) {
-              socket.userId = (decoded.userId || decoded.id) as string;
-              return next();
-            }
-          } catch {
-            // If token invalid but queryUserId provided (in dev), allow fallback
-          }
+        if (!rawToken || typeof rawToken !== "string" || !rawToken.trim()) {
+          return next(new Error("Authentication error: valid JWT token required"));
         }
 
-        if (queryUserId) {
-          socket.userId = queryUserId;
-          return next();
+        const decoded = verifyAccessToken(rawToken.trim());
+        const verifiedUserId = decoded?.id || (decoded?.userId as string | undefined);
+        if (!verifiedUserId || typeof verifiedUserId !== "string") {
+          return next(new Error("Authentication error: invalid token payload"));
         }
 
-        return next(new Error("Authentication error: userId or token required"));
+        socket.userId = verifiedUserId;
+        return next();
       } catch (err: any) {
-        return next(new Error("Socket authentication failed: " + err.message));
+        return next(new Error("Authentication error: " + (err?.message || "invalid token")));
       }
     });
 
@@ -92,20 +130,27 @@ export class SocketService {
       // 3. Realtime Chat Message (instant sub-50ms peer delivery)
       socket.on(
         "send_message",
-        (payload: {
+        async (payload: {
           recipientId: string;
           message: any;
           conversationId?: string;
         }) => {
-          const { recipientId, message, conversationId } = payload;
-          if (!recipientId || !message) return;
+          const { recipientId, message, conversationId } = payload || {};
+          if (!recipientId || typeof recipientId !== "string" || !message) return;
+          if (recipientId === userId) return;
+          if (!(await checkSocketRateLimit(socket, userId, "send_message"))) return;
+
+          const sanitizedMessage =
+            typeof message === "object" && message !== null
+              ? { ...message, senderId: userId }
+              : message;
 
           // Dispatch to recipient's personal inbox room
-          this.io?.to(`user:${recipientId}`).emit("new_message", message);
+          this.io?.to(`user:${recipientId}`).emit("new_message", sanitizedMessage);
 
           // If conversationId provided, also emit to that room
           if (conversationId) {
-            socket.to(`conv:${conversationId}`).emit("new_message", message);
+            socket.to(`conv:${conversationId}`).emit("new_message", sanitizedMessage);
           }
         }
       );
@@ -140,7 +185,7 @@ export class SocketService {
       // 5. Incoming Call Signaling (Replaces Agora RTM signaling)
       socket.on(
         "call_user",
-        (callData: {
+        async (callData: {
           receiverId: string;
           callId: string;
           callType: "audio" | "video";
@@ -148,8 +193,9 @@ export class SocketService {
           callerName?: string;
           callerAvatar?: string;
         }) => {
-          const { receiverId } = callData;
-          if (!receiverId) return;
+          const { receiverId } = callData || {};
+          if (!receiverId || typeof receiverId !== "string" || receiverId === userId) return;
+          if (!(await checkSocketRateLimit(socket, userId, "call_user"))) return;
 
           console.log(`[WebSocket] Call signal from ${userId} to ${receiverId}`);
           this.io?.to(`user:${receiverId}`).emit("incoming_call", {
@@ -163,13 +209,14 @@ export class SocketService {
       // 6. Call Status Signaling (accept, reject, busy, end)
       socket.on(
         "call_response",
-        (data: {
+        async (data: {
           callerId: string;
           callId: string;
           action: "accept" | "reject" | "busy" | "end";
         }) => {
-          const { callerId, action, callId } = data;
-          if (!callerId) return;
+          const { callerId, action, callId } = data || {};
+          if (!callerId || typeof callerId !== "string" || callerId === userId) return;
+          if (!(await checkSocketRateLimit(socket, userId, "call_response"))) return;
 
           this.io?.to(`user:${callerId}`).emit("call_status", {
             callId,

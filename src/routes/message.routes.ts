@@ -2,6 +2,7 @@ import { Router } from "express";
 import MessageController from "../controllers/message.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/error.middleware";
+import { messageSendUserLimiter } from "../middleware/rate-limit.middleware";
 
 const router = Router();
 
@@ -48,7 +49,7 @@ router.use(authenticate);
  *       401:
  *         description: Unauthorized
  */
-router.post("/", asyncHandler(MessageController.sendMessage));
+router.post("/", messageSendUserLimiter, asyncHandler(MessageController.sendMessage));
 
 /**
  * @swagger

@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { authenticate } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/error.middleware";
+import { supportReportUserLimiter } from "../middleware/rate-limit.middleware";
 import { validateBody } from "../middleware/validation.middleware";
 import { db, pool } from "../db/index";
 import {
@@ -273,6 +274,7 @@ router.patch(
  */
 router.post(
   "/report-problem",
+  supportReportUserLimiter,
   validateBody(reportProblemSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const userId = req.user?.id;

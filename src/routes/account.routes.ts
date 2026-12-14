@@ -5,6 +5,7 @@ import { asyncHandler } from "../middleware/error.middleware";
 import {
   otpSendIpLimiter,
   otpVerifyIpLimiter,
+  accountDeactivateUserLimiter,
 } from "../middleware/rate-limit.middleware";
 import { validateBody } from "../middleware/validation.middleware";
 import { confirmAccountDeletionSchema } from "../validation";
@@ -34,7 +35,7 @@ router.use(authenticate);
  *       401:
  *         description: Unauthorized
  */
-router.post("/deactivate", asyncHandler(AccountController.deactivate));
+router.post("/deactivate", accountDeactivateUserLimiter, asyncHandler(AccountController.deactivate));
 
 /**
  * @swagger

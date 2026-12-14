@@ -19,6 +19,7 @@ import messageRoutes from "./routes/message.routes";
 import callRoutes from "./routes/call.routes";
 import userRoutes from "./routes/user.routes";
 import { notFoundHandler, errorHandler } from "./middleware/error.middleware";
+import { createExpressCorsOptions } from "./config/cors";
 import swaggerDocument from "./swagger";
 
 const app: Express = express();
@@ -27,7 +28,7 @@ const app: Express = express();
 app.set("trust proxy", 1);
 
 // Security and utility middleware
-app.use(cors());
+app.use(cors(createExpressCorsOptions()));
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },

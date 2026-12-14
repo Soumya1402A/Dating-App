@@ -2,6 +2,7 @@ import { Router } from "express";
 import MatchController from "../controllers/match.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { asyncHandler } from "../middleware/error.middleware";
+import { matchSwipeUserLimiter } from "../middleware/rate-limit.middleware";
 
 const router = Router();
 
@@ -92,7 +93,7 @@ router.get("/people-categories", asyncHandler(MatchController.getPeopleCategorie
  *       401:
  *         description: Unauthorized
  */
-router.post("/swipe", asyncHandler(MatchController.swipe));
+router.post("/swipe", matchSwipeUserLimiter, asyncHandler(MatchController.swipe));
 
 /**
  * @swagger

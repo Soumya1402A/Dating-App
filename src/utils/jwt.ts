@@ -7,7 +7,31 @@ type AuthUser = {
   role: string;
 };
 
-const JWT_SECRET = process.env.JWT_SECRET || "development-only-secret";
+const INSECURE_JWT_DEFAULTS = new Set([
+  "development-only-secret",
+  "secret",
+  "changeme",
+]);
+
+export function resolveJwtSecret(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const secret = env.JWT_SECRET?.trim();
+  const isProd = env.NODE_ENV === "production";
+
+  if (isProd) {
+    if (!secret || INSECURE_JWT_DEFAULTS.has(secret) || secret.length < 16) {
+      throw new Error(
+        "FATAL: JWT_SECRET must be set to a strong secret (at least 16 characters) in production.",
+      );
+    }
+    return secret;
+  }
+
+  return secret || "development-only-secret";
+}
+
+const JWT_SECRET = resolveJwtSecret();
 const ACCESS_TOKEN_EXPIRES_IN = (process.env.JWT_ACCESS_EXPIRES_IN ||
   process.env.JWT_ACCESS_TOKEN_EXPIRES_IN ||
   process.env.JWT_EXPIRES_IN ||
